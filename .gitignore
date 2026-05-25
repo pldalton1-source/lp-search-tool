@@ -1,0 +1,37 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.coverage
+.pytest_cache/
+
+# Secrets & auth
+secrets.env
+cookies.cache
+*.plist
+
+# Database & logs
+tracker.db
+tracker.log
+
+# Generated seller match CSVs
+*_inventory_*.csv
+*_wishlist_matches_*.csv
+cart_analysis_*.csv
+vinyl_browsing_list.csv
+
+# Generated HTML outputs
+store_prices.json
+store_guide.html
+vinyl_dashboard.html
+
+# Spreadsheets
+*.xlsx
+
+# macOS
+.DS_Store
+
+# Claude internal
+.claude/
+openspec/
