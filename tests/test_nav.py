@@ -53,16 +53,18 @@ class TestNavDropdown(unittest.TestCase):
         self.assertIn(b"All genres", r.data)
 
     def test_sources_listed_in_dropdown(self):
-        """Each source appears in the dropdown."""
+        """Each source appears as visible link text in the genre menu."""
         r = self._get_index()
-        self.assertIn(b"jazz_vinyl_collection", r.data)
-        self.assertIn(b"reggae_vinyl_classics", r.data)
-        self.assertIn(b"soul_vinyl_classics", r.data)
+        # Check source names appear as link text (between > and <), not just in hrefs
+        self.assertIn(b">jazz_vinyl_collection<", r.data)
+        self.assertIn(b">reggae_vinyl_classics<", r.data)
+        self.assertIn(b">soul_vinyl_classics<", r.data)
 
     def test_active_source_shown_in_button_label(self):
-        """Selected genre name appears in the summary button."""
+        """Selected genre name appears in the summary button, not just in the menu."""
         r = self._get_index(source="jazz_vinyl_collection")
-        self.assertIn(b"jazz_vinyl_collection", r.data)
+        # The source should appear in the <summary> label (between summary tags, before the chevron span)
+        self.assertIn(b"jazz_vinyl_collection\n      <span class=\"chevron\">", r.data)
 
     def test_old_flat_tabs_gone(self):
         """The old .tabs div is no longer rendered."""
