@@ -81,9 +81,16 @@ button.dismiss { background: none; border: 1px solid #ccc; padding: 3px 7px; bor
 button.dismiss:hover { background: #f0f0ec; }
 .empty { padding: 60px; text-align: center; color: #888; }
 .no-history { color: #aaa; font-style: italic; font-size: 11px; }
-#refresh-drawer { display: none; padding: 8px 24px; background: #1a1a1a; font-size: 11px; }
-#refresh-drawer pre { margin: 0; color: #9effa0; font-family: monospace; max-height: 120px; overflow-y: auto; white-space: pre-wrap; }
-#refresh-status { color: #fff; font-size: 12px; margin-bottom: 4px; }
+#refresh-drawer { display: none; border-top: 3px solid #d97706; background: #1a1a1a; font-size: 12px; }
+#refresh-drawer-header { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid #333; }
+#refresh-status { color: #fff; font-size: 13px; font-weight: 600; flex: 1; }
+#refresh-summary { color: #9effa0; font-size: 12px; }
+#refresh-toggle { color: #888; font-size: 11px; cursor: pointer; background: none; border: none; padding: 0; }
+#refresh-toggle:hover { color: #ccc; }
+#refresh-log-wrap { padding: 8px 20px 12px; }
+#refresh-drawer pre { margin: 0; color: #9effa0; font-family: monospace; max-height: 140px; overflow-y: auto; white-space: pre-wrap; font-size: 11px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.refresh-spinning { display: inline-block; animation: spin 1s linear infinite; }
 </style>
 </head><body>
 <header>
@@ -122,8 +129,14 @@ button.dismiss:hover { background: #f0f0ec; }
   <a href="?{{ qs_with(sort='priority') }}" class="{{ 'filter-active' if sort=='priority' else '' }}">Priority</a>
 </div>
 <div id="refresh-drawer">
-  <div id="refresh-status">Refreshing…</div>
-  <pre id="refresh-log"></pre>
+  <div id="refresh-drawer-header">
+    <span id="refresh-status">Refreshing…</span>
+    <span id="refresh-summary"></span>
+    <button id="refresh-toggle" onclick="document.getElementById('refresh-log-wrap').style.display = document.getElementById('refresh-log-wrap').style.display === 'none' ? 'block' : 'none'">hide log</button>
+  </div>
+  <div id="refresh-log-wrap">
+    <pre id="refresh-log"></pre>
+  </div>
 </div>
 
 {% if groups %}
@@ -194,41 +207,40 @@ function doTrackerRefresh() {
   const drawer = document.getElementById('refresh-drawer');
   const log = document.getElementById('refresh-log');
   const status = document.getElementById('refresh-status');
+  const summary = document.getElementById('refresh-summary');
   btn.disabled = true;
+  btn.innerHTML = '<span class="refresh-spinning">↻</span> Refreshing…';
   drawer.style.display = 'block';
   log.textContent = '';
-  status.textContent = 'Refreshing…';
-  fetch('/tracker/refresh', {method: 'POST'}).then(function(resp) {
-    const reader = resp.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    function read() {
-      reader.read().then(function(r) {
-        if (r.done) return;
-        buf += dec.decode(r.value, {stream: true});
-        const parts = buf.split('\n\n');
-        buf = parts.pop();
-        parts.forEach(function(part) {
-          const line = part.replace(/^data: /, '');
-          if (line === '[DONE]') {
-            status.textContent = '✅ Done — reloading…';
-            setTimeout(function() { location.reload(); }, 800);
-          } else if (line.startsWith('[ERROR')) {
-            status.textContent = '❌ Refresh failed (see output)';
-            btn.disabled = false;
-          } else if (line) {
-            log.textContent += line + '\n';
-            log.scrollTop = log.scrollHeight;
-          }
-        });
-        read();
-      });
+  status.textContent = '⏳ Running refresh…';
+  summary.textContent = '';
+  let lastSummary = '';
+  const es = new EventSource('/tracker/refresh');
+  es.onmessage = function(e) {
+    const text = e.data;
+    if (text === '[DONE]') {
+      es.close();
+      btn.innerHTML = '✅ Done';
+      status.textContent = '✅ Refresh complete — reloading…';
+      if (lastSummary) summary.textContent = lastSummary;
+      setTimeout(function() { location.reload(); }, 1200);
+    } else if (text.startsWith('[ERROR')) {
+      es.close();
+      btn.innerHTML = '❌ Failed';
+      btn.disabled = false;
+      status.textContent = '❌ Refresh failed — see log below';
+    } else {
+      log.textContent += text + '\n';
+      log.scrollTop = log.scrollHeight;
+      if (/new listings/.test(text) || /Rescored/.test(text)) lastSummary = text.trim();
     }
-    read();
-  }).catch(function() {
-    status.textContent = '❌ Network error';
+  };
+  es.onerror = function() {
+    es.close();
+    btn.innerHTML = '↻ Refresh';
     btn.disabled = false;
-  });
+    status.textContent = '❌ Connection error — try again';
+  };
 }
 </script>
 </body></html>
@@ -965,7 +977,7 @@ def dismiss(listing_id):
     return redirect(request.referrer or url_for("index"))
 
 
-@app.route("/tracker/refresh", methods=["POST"])
+@app.route("/tracker/refresh")
 def tracker_refresh() -> Response:
     cmd = [_PYTHON, str(_PROJECT_ROOT / "tracker.py"), "refresh"]
     return _sse(cmd)
