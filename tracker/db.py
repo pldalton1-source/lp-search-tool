@@ -6,18 +6,8 @@ from pathlib import Path
 DB_PATH = Path(__file__).resolve().parent.parent / "tracker.db"
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS wishlist_items (
-    id INTEGER PRIMARY KEY,
-    source_file TEXT NOT NULL,
-    album TEXT NOT NULL,
-    artist TEXT NOT NULL,
-    priority TEXT,
-    UNIQUE(source_file, album, artist)
-);
-
 CREATE TABLE IF NOT EXISTS releases (
     id INTEGER PRIMARY KEY,           -- discogs release id
-    wishlist_item_id INTEGER REFERENCES wishlist_items(id),
     title TEXT,
     artist TEXT,
     year INTEGER,
@@ -62,6 +52,11 @@ CREATE TABLE IF NOT EXISTS listings (
     notified INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS metadata (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_listings_release ON listings(release_id);
 CREATE INDEX IF NOT EXISTS idx_listings_last_seen ON listings(last_seen);
 """
@@ -82,6 +77,40 @@ def conn():
 def init_db():
     with conn() as c:
         c.executescript(SCHEMA)
+
+
+def migrate_schema() -> None:
+    """Migrate existing DB to drop wishlist_items and wishlist_item_id from releases.
+
+    Safe to run on a DB that already has the new schema (idempotent).
+    """
+    with conn() as c:
+        tables = {r[0] for r in c.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        cols = {r[1] for r in c.execute("PRAGMA table_info(releases)")}
+
+        if "wishlist_item_id" in cols:
+            c.execute("ALTER TABLE releases DROP COLUMN wishlist_item_id")
+
+        if "wishlist_items" in tables:
+            c.execute("DROP TABLE wishlist_items")
+
+
+def set_meta(key: str, value: str) -> None:
+    with conn() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
+            (key, value),
+        )
+
+
+def get_meta(key: str) -> str | None:
+    with conn() as c:
+        row = c.execute(
+            "SELECT value FROM metadata WHERE key = ?", (key,)
+        ).fetchone()
+    return row["value"] if row else None
 
 
 if __name__ == "__main__":
