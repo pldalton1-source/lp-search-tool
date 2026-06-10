@@ -110,6 +110,8 @@ class TestMigrateSchema(unittest.TestCase):
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )}
         self.assertNotIn("wishlist_items", tables)
+        self.assertIn("releases", tables)
+        self.assertIn("listings", tables)
 
 
 if __name__ == "__main__":
