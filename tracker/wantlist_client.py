@@ -92,6 +92,45 @@ class WantlistClient:
             page += 1
         return ids
 
+    def get_wantlist_wants(self) -> list[dict]:
+        """Return structured want dicts for all wantlist items.
+
+        Each dict: {release_id, title, artist, year, label, thumb}.
+        Suitable for direct INSERT OR IGNORE into the releases table.
+        """
+        wants: list[dict] = []
+        page = 1
+        while True:
+            r = _get_with_retry(
+                f"{BASE}/users/{self._username}/wants",
+                self._headers,
+                params={"per_page": PER_PAGE, "page": page},
+            )
+            if r.status_code == 404:
+                break
+            r.raise_for_status()
+            data = r.json()
+            for want in data.get("wants", []):
+                info = want.get("basic_information") or {}
+                release_id = info.get("id")
+                if not release_id:
+                    continue
+                artists = info.get("artists") or []
+                labels = info.get("labels") or []
+                wants.append({
+                    "release_id": release_id,
+                    "title": info.get("title"),
+                    "artist": artists[0]["name"] if artists else None,
+                    "year": info.get("year") or None,
+                    "label": labels[0]["name"] if labels else None,
+                    "thumb": info.get("thumb") or None,
+                })
+            pagination = data.get("pagination", {})
+            if page >= pagination.get("pages", 1):
+                break
+            page += 1
+        return wants
+
     def add_to_wantlist(self, release_id: int, notes: str = "") -> bool:
         """Add a release to the wantlist. Returns True on success."""
         _throttle()
