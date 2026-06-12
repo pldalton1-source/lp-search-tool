@@ -119,7 +119,7 @@ class WantlistClient:
                 labels = info.get("labels") or []
                 wants.append({
                     "release_id": release_id,
-                    "title": info.get("title"),
+                    "title": info.get("title") or None,
                     "artist": artists[0]["name"] if artists else None,
                     "year": info.get("year") or None,
                     "label": labels[0]["name"] if labels else None,
