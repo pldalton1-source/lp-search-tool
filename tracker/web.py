@@ -30,16 +30,6 @@ header { padding: 16px 24px; background: #1a1a1a; color: #fff; display: flex; ju
 header h1 { margin: 0; font-size: 18px; }
 header .meta { font-size: 12px; opacity: 0.7; }
 .nav-bar { padding: 8px 20px; background: #fff; border-bottom: 1px solid #e0e0e0; display: flex; align-items: center; gap: 10px; }
-.genre-dropdown { position: relative; }
-.genre-dropdown summary { list-style: none; background: #1a1a1a; color: #fff; border: none; border-radius: 6px; padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; user-select: none; }
-.genre-dropdown summary::-webkit-details-marker { display: none; }
-.genre-dropdown summary .chevron { font-size: 10px; opacity: 0.6; }
-.genre-menu { position: absolute; top: calc(100% + 6px); left: 0; background: #fff; border: 1px solid #e0e0e0; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); min-width: 210px; z-index: 100; overflow: hidden; }
-.genre-menu a { display: block; padding: 9px 14px; font-size: 13px; color: #333; text-decoration: none; border-bottom: 1px solid #f0f0ee; }
-.genre-menu a:last-child { border-bottom: none; }
-.genre-menu a:hover { background: #fafaf8; }
-.genre-menu a.genre-active { font-weight: 600; color: #1a1a1a; }
-.genre-menu hr { margin: 4px 0; border: none; border-top: 1px solid #e8e8e6; }
 .nav-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .nav-tools { background: #fff; border: 1px solid #d0d0d0; color: #555; border-radius: 5px; padding: 5px 12px; font-size: 12px; text-decoration: none; }
 .nav-tools:hover { background: #f0f0ec; }
@@ -59,9 +49,6 @@ header .meta { font-size: 12px; opacity: 0.7; }
 .album .tag { font-size: 20px; }
 .album .album-title { font-weight: 600; }
 .album .album-artist { color: #666; font-size: 12px; }
-.album .priority-must { color: #d97706; font-weight: 600; }
-.album .priority-essential { color: #059669; }
-.album .priority-normal { color: #999; }
 .album .stat { text-align: right; font-variant-numeric: tabular-nums; }
 .album .stat-label { font-size: 10px; color: #888; text-transform: uppercase; letter-spacing: 0.4px; }
 .album .delta-good { color: #1a7e3c; font-weight: 600; }
@@ -804,7 +791,7 @@ BUNDLE_FINDER_PAGE = (
 
   <div class="tool-card">
     <h2>Bundle Finder</h2>
-    <p class="desc">Find sellers offering 3+ records you want — ranked by priority-weighted savings vs. sales history median. Media condition VG or better; sleeve condition ignored.</p>
+    <p class="desc">Find sellers offering 3+ records you want — ranked by price-weighted savings vs. sales history median. Media condition VG or better; sleeve condition ignored.</p>
     <p style="font-size:11px;color:#888;margin:0 0 20px;">Results reflect data as of last refresh. Run <strong>↻ Refresh</strong> on the main page to update market data first.</p>
     <button class="run-btn" id="find-btn" onclick="doFind()">Find Bundles</button>
   </div>
