@@ -10,7 +10,7 @@ from pathlib import Path as _Path
 from flask import Flask, request, redirect, url_for, render_template_string, Response, stream_with_context, send_file, jsonify
 
 from tracker import db
-from tracker.bundle import fetch_bundles, PRIORITY_SYMBOLS
+from tracker.bundle import fetch_bundles
 from tracker.tools_runner import run_script as _run_script
 from tracker.cart_scraper import fetch_cart_html, parse_cart as _parse_cart
 
@@ -84,11 +84,16 @@ button.dismiss:hover { background: #f0f0ec; }
 #refresh-drawer { display: none; border-top: 3px solid #d97706; background: #1a1a1a; font-size: 12px; }
 #refresh-drawer-header { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid #333; }
 #refresh-status { color: #fff; font-size: 13px; font-weight: 600; flex: 1; }
+#refresh-eta { color: #aaa; font-size: 11px; }
 #refresh-summary { color: #9effa0; font-size: 12px; }
 #refresh-toggle { color: #888; font-size: 11px; cursor: pointer; background: none; border: none; padding: 0; }
 #refresh-toggle:hover { color: #ccc; }
+#refresh-progress-wrap { padding: 6px 20px; }
+#refresh-progress { width: 100%; height: 4px; background: #333; border-radius: 2px; overflow: hidden; }
+#refresh-progress-bar { height: 100%; width: 0%; background: #d97706; border-radius: 2px; transition: width 0.3s ease; }
 #refresh-log-wrap { padding: 8px 20px 12px; }
 #refresh-drawer pre { margin: 0; color: #9effa0; font-family: monospace; max-height: 140px; overflow-y: auto; white-space: pre-wrap; font-size: 11px; }
+#last-updated-note { font-size: 11px; color: #888; margin-top: 3px; text-align: right; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .refresh-spinning { display: inline-block; animation: spin 1s linear infinite; }
 </style>
@@ -99,22 +104,12 @@ button.dismiss:hover { background: #f0f0ec; }
 </header>
 
 <div class="nav-bar">
-  <details class="genre-dropdown" id="genre-dropdown">
-    <summary>
-      {% if current_source %}{{ current_source }}{% else %}All genres{% endif %}
-      <span class="chevron">▾</span>
-    </summary>
-    <div class="genre-menu">
-      <a href="{{ url_for('index') }}" {% if not current_source %}class="genre-active"{% endif %}>All genres</a>
-      <hr>
-      {% for s in sources %}
-        <a href="{{ url_for('index', source=s) }}" {% if current_source == s %}class="genre-active"{% endif %}>{{ s }}</a>
-      {% endfor %}
-    </div>
-  </details>
   <div class="nav-actions">
     <a href="{{ url_for('tools_index') }}" class="nav-tools">⚙ Tools</a>
-    <button class="nav-refresh" id="refresh-btn" onclick="doTrackerRefresh()">↻ Refresh</button>
+    <div>
+      <button class="nav-refresh" id="refresh-btn" onclick="doTrackerRefresh()">↻ Refresh</button>
+      <div id="last-updated-note"></div>
+    </div>
   </div>
 </div>
 
@@ -126,13 +121,16 @@ button.dismiss:hover { background: #f0f0ec; }
   <span class="filter-label">Sort:</span>
   <a href="?{{ qs_with(sort='delta') }}" class="{{ 'filter-active' if sort=='delta' else '' }}">Best deal</a>
   <a href="?{{ qs_with(sort='price') }}" class="{{ 'filter-active' if sort=='price' else '' }}">Lowest price</a>
-  <a href="?{{ qs_with(sort='priority') }}" class="{{ 'filter-active' if sort=='priority' else '' }}">Priority</a>
 </div>
 <div id="refresh-drawer">
   <div id="refresh-drawer-header">
     <span id="refresh-status">Refreshing…</span>
+    <span id="refresh-eta"></span>
     <span id="refresh-summary"></span>
     <button id="refresh-toggle" onclick="document.getElementById('refresh-log-wrap').style.display = document.getElementById('refresh-log-wrap').style.display === 'none' ? 'block' : 'none'">hide log</button>
+  </div>
+  <div id="refresh-progress-wrap">
+    <div id="refresh-progress"><div id="refresh-progress-bar"></div></div>
   </div>
   <div id="refresh-log-wrap">
     <pre id="refresh-log"></pre>
@@ -146,7 +144,7 @@ button.dismiss:hover { background: #f0f0ec; }
     <span class="tag">{{ g.best_tag }}</span>
     <div>
       <div class="album-title">{{ g.album }}</div>
-      <div class="album-artist">{{ g.artist }} · <span class="priority-{{ g.priority }}">{{ g.priority }}</span> · <span class="fb">{{ g.source_file.replace('_vinyl', '').replace('.md', '') }}</span></div>
+      <div class="album-artist">{{ g.artist }}</div>
     </div>
     <div class="stat">
       <div>${{ "%.2f"|format(g.best_total) }}</div>
@@ -198,29 +196,57 @@ button.dismiss:hover { background: #f0f0ec; }
 {% endif %}
 
 <script>
-document.addEventListener('click', function(e) {
-  var dd = document.getElementById('genre-dropdown');
-  if (dd && !dd.contains(e.target)) dd.removeAttribute('open');
-});
+function _fmtLastUpdated(iso) {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso + 'Z');
+    return 'Updated ' + d.toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+  } catch(e) { return ''; }
+}
+
+function _fmtEta(secsRemaining) {
+  if (secsRemaining <= 0) return '';
+  const m = Math.floor(secsRemaining / 60);
+  const s = Math.round(secsRemaining % 60);
+  return m > 0 ? m + 'm ' + s + 's left' : s + 's left';
+}
+
+(function loadLastUpdated() {
+  fetch('/tracker/refresh/last-updated')
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      const note = document.getElementById('last-updated-note');
+      if (note) note.textContent = _fmtLastUpdated(d.last_refreshed_at);
+    })
+    .catch(function() {});
+})();
+
 function doTrackerRefresh() {
   const btn = document.getElementById('refresh-btn');
   const drawer = document.getElementById('refresh-drawer');
   const log = document.getElementById('refresh-log');
   const status = document.getElementById('refresh-status');
+  const eta = document.getElementById('refresh-eta');
   const summary = document.getElementById('refresh-summary');
+  const bar = document.getElementById('refresh-progress-bar');
   btn.disabled = true;
   btn.innerHTML = '<span class="refresh-spinning">↻</span> Refreshing…';
   drawer.style.display = 'block';
   log.textContent = '';
   status.textContent = '⏳ Running refresh…';
+  eta.textContent = '';
   summary.textContent = '';
+  bar.style.width = '0%';
   let lastSummary = '';
+  let startTime = Date.now();
   const es = new EventSource('/tracker/refresh');
   es.onmessage = function(e) {
     const text = e.data;
     if (text === '[DONE]') {
       es.close();
+      bar.style.width = '100%';
       btn.innerHTML = '✅ Done';
+      eta.textContent = '';
       status.textContent = '✅ Refresh complete — reloading…';
       if (lastSummary) summary.textContent = lastSummary;
       setTimeout(function() { location.reload(); }, 1200);
@@ -228,17 +254,32 @@ function doTrackerRefresh() {
       es.close();
       btn.innerHTML = '❌ Failed';
       btn.disabled = false;
+      eta.textContent = '';
       status.textContent = '❌ Refresh failed — see log below';
     } else {
       log.textContent += text + '\n';
       log.scrollTop = log.scrollHeight;
       if (/new listings/.test(text) || /Rescored/.test(text)) lastSummary = text.trim();
+      const m = text.match(/\\[(\\d+)\\/(\\d+)\\]/);
+      if (m) {
+        const cur = parseInt(m[1], 10);
+        const tot = parseInt(m[2], 10);
+        const pct = tot > 0 ? Math.round(cur / tot * 100) : 0;
+        bar.style.width = pct + '%';
+        status.textContent = '⏳ ' + pct + '% — ' + cur + ' of ' + tot + ' albums…';
+        const elapsed = (Date.now() - startTime) / 1000;
+        if (cur > 0) {
+          const secsLeft = elapsed / cur * (tot - cur);
+          eta.textContent = _fmtEta(secsLeft);
+        }
+      }
     }
   };
   es.onerror = function() {
     es.close();
     btn.innerHTML = '↻ Refresh';
     btn.disabled = false;
+    eta.textContent = '';
     status.textContent = '❌ Connection error — try again';
   };
 }
@@ -846,12 +887,11 @@ BUNDLE_RESULTS_TEMPLATE = """
     </div>
     <table class="bundle-table">
       <thead>
-        <tr><th></th><th>Album</th><th>Artist</th><th>Cond</th><th style="text-align:right;">Price</th><th style="text-align:right;">Median</th><th style="text-align:right;">Δ</th></tr>
+        <tr><th>Album</th><th>Artist</th><th>Cond</th><th style="text-align:right;">Price</th><th style="text-align:right;">Median</th><th style="text-align:right;">Δ</th></tr>
       </thead>
       <tbody>
       {% for r in b.listings %}
         <tr>
-          <td>{{ symbols.get(r.priority, '·') }}</td>
           <td><a class="listing" href="{{ r.url }}" target="_blank">{{ r.album }}</a></td>
           <td>{{ r.artist }}</td>
           <td>{{ r.media_condition }}</td>
@@ -877,26 +917,20 @@ BUNDLE_RESULTS_TEMPLATE = """
 
 @app.route("/")
 def index():
-    src = request.args.get("source")
     filt = request.args.get("filter", "all")
     sort = request.args.get("sort", "delta")
 
     rank = {"🔥": 0, "👍": 1, "➖": 2, "⚠️": 3, "?": 4}
-    pri_rank = {"must": 0, "essential": 1, "normal": 2}
 
     sql = """
-        SELECT l.*, r.title AS release_title,
+        SELECT l.*, r.title AS release_title, r.title AS album, r.artist,
                COALESCE(r.sales_median, r.sales_avg) AS median,
-               w.id AS wi_id, w.album, w.artist, w.priority, w.source_file
+               r.id AS release_group_id
         FROM listings l
         JOIN releases r ON r.id = l.release_id
-        JOIN wishlist_items w ON w.id = r.wishlist_item_id
     """
     where = []
     params = []
-    if src:
-        where.append("w.source_file = ?")
-        params.append(src)
     if filt == "deals":
         where.append("l.deal_tag IN ('🔥','👍')")
     if where:
@@ -904,27 +938,23 @@ def index():
 
     with db.conn() as c:
         rows = [dict(r) for r in c.execute(sql, params)]
-        sources = [r[0] for r in c.execute(
-            "SELECT DISTINCT source_file FROM wishlist_items ORDER BY source_file"
-        )]
         total = c.execute("SELECT COUNT(*) FROM listings WHERE dismissed=0").fetchone()[0]
         deal_count = c.execute(
             "SELECT COUNT(*) FROM listings WHERE dismissed=0 AND deal_tag IN ('🔥','👍')"
         ).fetchone()[0]
 
-    # Group by wishlist item
     groups: dict[int, dict] = {}
     for r in rows:
-        wi = r["wi_id"]
-        if wi not in groups:
-            groups[wi] = {
-                "wi_id": wi, "album": r["album"], "artist": r["artist"],
-                "priority": r["priority"], "source_file": r["source_file"],
+        gid = r["release_group_id"]
+        if gid not in groups:
+            groups[gid] = {
+                "release_id": gid,
+                "album": r["album"],
+                "artist": r["artist"],
                 "listings": [],
             }
-        groups[wi]["listings"].append(r)
+        groups[gid]["listings"].append(r)
 
-    # Sort listings inside each group by best deal first, take top 5 visible
     out = []
     for g in groups.values():
         listings = sorted(
@@ -944,22 +974,18 @@ def index():
 
     if sort == "price":
         out.sort(key=lambda g: g["best_total"])
-    elif sort == "priority":
-        out.sort(key=lambda g: (pri_rank.get(g["priority"], 99), g["best_delta"] if g["best_delta"] is not None else 999))
     else:  # delta
         out.sort(key=lambda g: (rank.get(g["best_tag"], 5),
                                 g["best_delta"] if g["best_delta"] is not None else 999))
 
     def qs_with(**kwargs):
-        p = {"source": src, "filter": filt, "sort": sort}
+        p = {"filter": filt, "sort": sort}
         p.update(kwargs)
         return "&".join(f"{k}={v}" for k, v in p.items() if v)
 
     return render_template_string(
         PAGE,
         groups=out,
-        sources=sources,
-        current_source=src,
         filt=filt,
         sort=sort,
         total=total,
@@ -981,6 +1007,11 @@ def dismiss(listing_id):
 def tracker_refresh() -> Response:
     cmd = [_PYTHON, str(_PROJECT_ROOT / "tracker.py"), "refresh"]
     return _sse(cmd)
+
+
+@app.route("/tracker/refresh/last-updated")
+def tracker_refresh_last_updated() -> Response:
+    return jsonify({"last_refreshed_at": db.get_meta("last_refreshed_at")})
 
 
 def _sse(cmd: list[str]) -> Response:
@@ -1118,7 +1149,7 @@ def tools_bundle_finder_results():
     except Exception:
         _log.exception("bundle finder query failed")
         return "Error running bundle query — check server logs.", 500
-    return render_template_string(BUNDLE_RESULTS_TEMPLATE, bundles=bundles, symbols=PRIORITY_SYMBOLS)
+    return render_template_string(BUNDLE_RESULTS_TEMPLATE, bundles=bundles)
 
 
 def serve(host="127.0.0.1", port=5000):
