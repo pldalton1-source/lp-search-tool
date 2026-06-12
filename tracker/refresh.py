@@ -1,16 +1,11 @@
 """Main refresh loop: fetch Discogs wantlist → upsert releases → scrape → score → store."""
 from datetime import datetime, timedelta
-from pathlib import Path
 
 from tracker import db, scoring, alerts
-from tracker.discogs_client import _get
 from tracker.scraper import fetch_release_listings, fetch_sales_history, SHIPPING_FALLBACK
 from tracker.wantlist_client import WantlistClient
 
 SALES_TTL_DAYS = 7
-
-ROOT = Path(__file__).resolve().parent.parent
-
 
 def _refresh_sales_history(rid: int) -> None:
     """Fetch sales history if not cached or stale, persist on releases row."""
@@ -125,8 +120,9 @@ def run_refresh() -> None:
 
     for i, rid in enumerate(release_ids, 1):
         with db.conn() as c:
-            r = c.execute("SELECT title, artist FROM releases WHERE id = ?", (rid,)).fetchone()
-        label = f"{r['artist']} — {r['title']}" if r else str(rid)
+            row = c.execute("SELECT title, artist FROM releases WHERE id = ?", (rid,)).fetchone()
+        release_info = {"artist": row["artist"], "title": row["title"]} if row else None
+        label = f"{release_info['artist']} — {release_info['title']}" if release_info else str(rid)
         print(f"  [{i}/{len(release_ids)}] {label}")
         new_ids = scrape_and_store(rid)
         new_count += len(new_ids)
@@ -137,12 +133,14 @@ def run_refresh() -> None:
                         "SELECT * FROM listings WHERE id = ?", (lid,)
                     ).fetchone()
                     if listing and listing["deal_tag"] in ("🔥", "👍"):
-                        deal_listings.append(({"artist": r["artist"], "title": r["title"]}, dict(listing)))
+                        deal_listings.append((release_info or {"artist": str(rid), "title": ""}, dict(listing)))
 
     print(f"\n{new_count} new listings; {len(deal_listings)} new deals")
     for info, listing in deal_listings:
         title = f"Deal: {info['artist']} — {info['title']}"
-        msg = f"{listing['deal_tag']} ${listing['total']:.2f} ({listing['delta_pct']:+.0f}%) {listing['media_condition']}"
+        pct = listing["delta_pct"]
+        pct_str = f"{pct:+.0f}%" if pct is not None else "n/a"
+        msg = f"{listing['deal_tag']} ${listing['total']:.2f} ({pct_str}) {listing['media_condition']}"
         alerts.notify(title, msg, listing["url"])
         with db.conn() as c:
             c.execute("UPDATE listings SET notified = 1 WHERE id = ?", (listing["id"],))
